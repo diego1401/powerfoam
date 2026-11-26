@@ -74,6 +74,7 @@ class Params:
     experiment_name: str = ""
     dry_run: bool = False
     viewer: bool = False
+    front_only: bool = False
     # Enable external normal supervision.  When False (default), the only
     # normal-related term in the loss is the renderer's internal
     # ``normal_err`` regulariser.  When True, an additional MSE supervision

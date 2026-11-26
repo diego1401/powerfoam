@@ -16,6 +16,7 @@ class RayTracer:
     def __init__(self, args, device, attr_dtype="float"):
         self.device = device
         self.args = args
+        front_only = getattr(args, "front_only", False)
 
         if attr_dtype == "float":
             scalar = wp.float32
@@ -228,7 +229,7 @@ class RayTracer:
                 prim_idx = next_prim_idx
                 pt_near = wp.max(pt_near, pt_far)
                 dt = t_far - t_near
-                if hit and dt > 0.0:
+                if hit and dt > 0.0 and (not front_only or wp.dot(prim_normal, ray_d) <= 0.0):
                     delta_log_t = -sigma * dt
                     alpha = 1.0 - wp.exp(delta_log_t)
 

@@ -317,6 +317,7 @@ class PowerfoamScene(nn.Module):
         depth_quantiles=None,
         ray_gt=None,
         return_point_err=False,
+        rasterizer=None,
     ):
         normals = self.get_normals()
         tangents, bitangent = self.get_tangents()
@@ -336,7 +337,7 @@ class PowerfoamScene(nn.Module):
 
         texel_height = self.texel_height * radii[:, None]
 
-        return self.rasterizer.forward(
+        return (rasterizer or self.rasterizer).forward(
             camera,
             depth_quantiles,
             self.points,

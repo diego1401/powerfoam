@@ -35,7 +35,10 @@ class RasterGradFn(torch.autograd.Function):
 
 
 class Rasterizer:
-    def __init__(self, args, device, attr_dtype="float"):
+    def __init__(self, args, device, attr_dtype="float", *, backface_diagnostics=False, front_only=None):
+        front_only = getattr(args, "front_only", False) if front_only is None else front_only
+        # Diagnostic mode exposes back-facing absorption in the facing and point-error outputs.
+        self.backface_diagnostics = backface_diagnostics
         self.device = device
         self.args = args
 
@@ -720,7 +723,7 @@ class Rasterizer:
                 t_near = wp.max(t_surf, t_near) if dp < 0.0 else t_near
 
                 dt = t_far - t_near
-                if hit and dt > 0.0:
+                if hit and dt > 0.0 and (not front_only or wp.dot(prim_normal, ray_d) <= 0.0):
                     delta_log_t = -sigma * dt
                     alpha = 1.0 - wp.exp(delta_log_t)
                     trans = wp.exp(log_t)
@@ -859,7 +862,7 @@ class Rasterizer:
                 t_near = wp.max(t_surf, t_near) if dp < 0.0 else t_near
 
                 dt = t_far - t_near
-                if hit and dt > 0.0:
+                if hit and dt > 0.0 and (not front_only or wp.dot(prim_normal, ray_d) <= 0.0):
                     delta_log_t = -sigma * dt
                     alpha = 1.0 - wp.exp(delta_log_t)
                     trans = wp.exp(log_t)
@@ -1086,7 +1089,7 @@ class Rasterizer:
                 t_near = wp.max(t_surf, t_near) if dp < 0.0 else t_near
 
                 dt = t_far - t_near
-                if hit and dt > 0.0:
+                if hit and dt > 0.0 and (not front_only or wp.dot(prim_normal, ray_d) <= 0.0):
                     delta_log_t = -sigma * dt
                     alpha = 1.0 - wp.exp(delta_log_t)
                     trans = wp.exp(log_t)
@@ -1101,17 +1104,17 @@ class Rasterizer:
                     contrib_out[prim_idx] += (
                         alpha * trans / float(camera.height * camera.width)
                     )
+                    ndv = wp.dot(prim_normal, ray_d)
                     if return_point_err:
                         point_err_out[prim_idx] += (
                             alpha
                             * trans
-                            * wp.math.norm_l1(color - gt)
+                            * (float(ndv > 0.) if backface_diagnostics else wp.math.norm_l1(color - gt))
                             / float(camera.height * camera.width)
                         )
 
-                    ndv = wp.dot(prim_normal, ray_d)
                     if ndv > 0:
-                        normal_distance += (ndv * ndv) * alpha * trans
+                        normal_distance += (1.0 if backface_diagnostics else ndv * ndv) * alpha * trans
                     normal += alpha * trans * prim_normal
                     next_trans = wp.exp(log_t)
                     while (
@@ -1368,7 +1371,10 @@ class Rasterizer:
                 dLdcenter, dLdradius = wp.vec3f(0.0, 0.0, 0.0), 0.0
                 dLdnormal, dLdsigma = wp.vec3f(0.0, 0.0, 0.0), 0.0
                 dLdcolor = wp.vec3f(0.0, 0.0, 0.0)
-                if not oob and hit and dt > 0.0:
+                active_segment = not oob and hit and dt > 0.0 and (
+                    not front_only or wp.dot(prim_normal, ray_d) <= 0.0
+                )
+                if active_segment:
                     delta_log_t = -sigma * dt
                     log_t -= delta_log_t
                     alpha = 1.0 - wp.exp(delta_log_t)
@@ -1438,7 +1444,7 @@ class Rasterizer:
                     center,
                     prim_normal,
                     radius,
-                    not oob and hit and dt > 0.0,
+                    active_segment,
                     all_texel_sites[prim_idx],
                     all_texel_rgbh[prim_idx],
                     _dp,
@@ -1461,7 +1467,7 @@ class Rasterizer:
                 if t_near_id != n_adj:
                     dLd_t_near += dLdt_near
 
-                if not oob and hit and dt > 0.0:
+                if active_segment:
                     # Process both t_near and t_far without duplicating code
                     for i in range(2):
                         if i == 0:
@@ -1856,6 +1862,8 @@ class Rasterizer:
         )
 
     def forward(self, *args):
+        if self.backface_diagnostics and torch.is_grad_enabled():
+            raise RuntimeError("Back-face mass diagnostics require torch.no_grad()")
         return RasterGradFn.apply(self, *args)
 
     def _backward(
