@@ -616,7 +616,7 @@ class PowerfoamScene(nn.Module):
             else:
                 self.point_error_ema = torch.ones_like(point_error) * 1e-5
 
-    def resample(self, target_num_points):
+    def resample(self, target_num_points, repair=None):
         with torch.no_grad():
             contrib_q = torch.quantile(
                 self.contrib_ema, torch.tensor([0.1, 0.99]).to(self.device), dim=0
@@ -639,6 +639,9 @@ class PowerfoamScene(nn.Module):
             resample_valid_indices = torch.multinomial(
                 prob, num_samples, replacement=False
             )
+
+            if repair is not None:
+                resample_valid_indices = repair.choose(valid_indices, resample_valid_indices)
 
             duplicate_count = torch.ones_like(valid_indices)
             duplicate_count.index_add_(
@@ -702,6 +705,8 @@ class PowerfoamScene(nn.Module):
             self.contrib_ema /= new_duplicate_count.float()
             self.point_error_ema = self.point_error_ema[new_indices]
             self.point_error_ema /= new_duplicate_count.float()
+            if repair is not None:
+                repair.apply(self, valid_indices, resample_valid_indices)
 
         return num_samples
 
